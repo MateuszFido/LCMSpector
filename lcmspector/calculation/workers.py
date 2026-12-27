@@ -195,6 +195,10 @@ class ProcessingWorker(QThread):
 
                     try:
                         result = future.result()
+                        if self._cancelled:
+                            logger.info("Processing worker cancelled")
+                            executor.shutdown(wait=False, cancel_futures=True)
+                            return
                         try:
                             from calculation.peak_grading import grade_compounds
                             grade_compounds(futures[future].path, result)

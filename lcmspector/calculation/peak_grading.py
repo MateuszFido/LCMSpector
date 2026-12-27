@@ -1,6 +1,7 @@
 from pathlib import Path
 import functools
 import logging
+import sys
 
 import numpy as np
 import pandas as pd
@@ -11,8 +12,9 @@ logger = logging.getLogger(__name__)
 
 MZ_TOL_PPM = 20.0
 RT_WINDOW_MIN = 0.5
+APEX_RT_TOL_MIN = 0.1       # skip an ion if its 20 ppm apex is this far from the processing RT
+SECONDS_SPAN_MIN = 180.0    # a run spanning more than this in RT units is treated as seconds
 MS_LEVEL = 1
-MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 GRADES = ["noise", "tailing", "fronting", "split", "flat_top",
           "broad", "jagged", "elevated", "sloped", "coeluting"]
@@ -22,6 +24,13 @@ FEATURE_COLS = ["apex_height", "area", "fwhm_min", "asymmetry", "snr",
 _trapz = np.trapezoid if hasattr(np, "trapezoid") else np.trapz
 
 
+def _model_dirs():
+    yield Path(__file__).resolve().parent.parent / "models"      # source / dev layout
+    exe_dir = Path(sys.argv[0]).resolve().parent                 # packaged build (next to exe)
+    yield exe_dir / "models"
+    yield exe_dir / "lcmspector" / "models"
+
+
 @functools.lru_cache(maxsize=1)
 def _load_models():
     try:
@@ -29,44 +38,52 @@ def _load_models():
     except Exception as e:
         logger.warning("peak grading disabled: %s", e)
         return {}
-    models = {}
-    for g in GRADES:
-        f = MODELS_DIR / f"{g}.joblib"
-        if f.exists():
-            try:
-                models[g] = joblib.load(f)
-            except Exception as e:
-                logger.warning("could not load grade model %s: %s", g, e)
-    if not models:
-        logger.info("no grade models found in %s; grading will be skipped", MODELS_DIR)
-    return models
+    for d in _model_dirs():
+        if not any((d / f"{g}.joblib").exists() for g in GRADES):
+            continue
+        models = {}
+        for g in GRADES:
+            f = d / f"{g}.joblib"
+            if f.exists():
+                try:
+                    models[g] = joblib.load(f)
+                except Exception as e:
+                    logger.warning("could not load grade model %s: %s", g, e)
+        if models:
+            return models
+    logger.info("no grade models found; grading will be skipped")
+    return {}
 
 
-def load_ms1(filepath):
-    rts, mzs, ints = [], [], []
+def _rt_to_minutes(rts):
+    # iter_scans returns raw scan times without unit conversion; normalize seconds to minutes
+    if len(rts) > 1 and (rts[-1] - rts[0]) > SECONDS_SPAN_MIN:
+        return 1.0 / 60.0
+    return 1.0
+
+
+def build_xics(filepath, target_mzs, tol_ppm=MZ_TOL_PPM):
+    # one streaming pass: keep only the XIC intensities and retention times, not the raw spectra
+    tm = np.asarray(target_mzs, dtype=float)
+    tol = tm * tol_ppm * 1e-6
+    los, his = tm - tol, tm + tol
+    rts, cols = [], []
     for scan_time, _tic, ms_level, mz, inten in iter_scans(str(filepath)):
         if ms_level != MS_LEVEL:
             continue
         mz = np.asarray(mz)
         order = np.argsort(mz)  # searchsorted needs ascending m/z
+        mz = mz[order]
+        csum = np.concatenate(([0.0], np.cumsum(np.asarray(inten)[order])))
+        lo_idx = np.searchsorted(mz, los, side="left")
+        hi_idx = np.searchsorted(mz, his, side="right")
+        cols.append(csum[hi_idx] - csum[lo_idx])
         rts.append(float(scan_time))
-        mzs.append(mz[order])
-        ints.append(np.asarray(inten)[order])
+    if not rts:
+        return np.empty(0), np.empty((0, len(tm)))
     rts = np.asarray(rts, dtype=float)
     o = np.argsort(rts)
-    return rts[o], [mzs[i] for i in o], [ints[i] for i in o]
-
-
-def build_xic(rts, mzs, ints, mz, tol_ppm=MZ_TOL_PPM):
-    tol = mz * tol_ppm * 1e-6
-    lo, hi = mz - tol, mz + tol
-    xic = np.empty(len(rts))
-    for k in range(len(rts)):
-        a = mzs[k]
-        i0 = np.searchsorted(a, lo, "left")
-        i1 = np.searchsorted(a, hi, "right")
-        xic[k] = ints[k][i0:i1].sum()
-    return xic
+    return rts[o], np.asarray(cols)[o]
 
 
 def peak_features(rt, xic, target_rt, rt_window=RT_WINDOW_MIN):
@@ -79,6 +96,8 @@ def peak_features(rt, xic, target_rt, rt_window=RT_WINDOW_MIN):
     apex_i = int(np.argmax(yc))
     apex = float(yc[apex_i])
     if apex <= 0:
+        return None
+    if abs(t[apex_i] - target_rt) > APEX_RT_TOL_MIN:  # 20 ppm apex must be the reported peak
         return None
     noise = np.std(y[y <= np.percentile(y, 25)])
     noise = max(noise, 0.001 * apex)
@@ -107,14 +126,21 @@ def peak_features(rt, xic, target_rt, rt_window=RT_WINDOW_MIN):
     }
 
 
-def grade_compounds(filepath, compounds, scans=None):
+def grade_compounds(filepath, compounds):
     try:
         models = _load_models()
         if not models:
             return compounds
-        rts, mzs, ints = scans if scans is not None else load_ms1(filepath)
+
+        ions = sorted({float(ion) for c in compounds for ion in c.ions})
+        if not ions:
+            return compounds
+        rts, X = build_xics(filepath, ions)
         if len(rts) == 0:
             return compounds
+        scale = _rt_to_minutes(rts)
+        rts = rts * scale
+        col = {mz: i for i, mz in enumerate(ions)}
 
         feats, targets = [], []
         for compound in compounds:
@@ -123,8 +149,7 @@ def grade_compounds(filepath, compounds, scans=None):
                 if rt is None:
                     continue
                 try:
-                    xic = build_xic(rts, mzs, ints, float(ion))
-                    f = peak_features(rts, xic, float(rt))
+                    f = peak_features(rts, X[:, col[float(ion)]], float(rt) * scale)
                 except Exception as e:
                     logger.warning("grading features failed for m/z %s: %s", ion, e)
                     continue
@@ -133,8 +158,8 @@ def grade_compounds(filepath, compounds, scans=None):
                     targets.append(info)
 
         if feats:
-            X = pd.DataFrame(feats)[FEATURE_COLS]
-            preds = {g: np.clip(m.predict(X), 1, 5) for g, m in models.items()}
+            Xf = pd.DataFrame(feats)[FEATURE_COLS]
+            preds = {g: np.clip(m.predict(Xf), 1, 5) for g, m in models.items()}
             for i, info in enumerate(targets):
                 info["Quality Grades"] = {g: float(preds[g][i]) for g in models}
     except Exception as e:
