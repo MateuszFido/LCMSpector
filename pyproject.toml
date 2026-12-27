@@ -17,6 +17,8 @@ dependencies = [
   "static_frame>=3.6.0",
   "lxml>=6.1.0",
   "pydantic>=2.12.5",
+  "matplotlib>=3.11.2",
+  "scikit-learn>=1.10.0",
 ]
 
 [tool.pytest.ini_option]

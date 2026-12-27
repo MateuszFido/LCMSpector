@@ -93,6 +93,7 @@ jobs:
             --include-module=PySide6.QtOpenGL \
             --include-module=PySide6.QtOpenGLWidgets \
             --include-data-dir="lcmspector/resources"="resources" \
+            --include-data-dir="lcmspector/models"="lcmspector/models" \
             --include-data-files="lcmspector/config.json"="config.json" \
             --include-data-files="lcmspector/ui/logo.png"="ui/logo.png" \
             --include-data-files="lcmspector/ui/README.html"="ui/README.html" \
@@ -149,6 +150,7 @@ jobs:
             --include-module=PySide6.QtOpenGL `
             --include-module=PySide6.QtOpenGLWidgets `
             --include-data-dir="lcmspector/resources"="resources" `
+            --include-data-dir="lcmspector/models"="lcmspector/models" `
             --include-data-files="lcmspector/config.json"="config.json" `
             --include-data-files="lcmspector/ui/logo.png"="ui/logo.png" `
             --include-data-files="lcmspector/ui/README.html"="ui/README.html" `
@@ -207,6 +209,7 @@ jobs:
           --include-module=PySide6.QtOpenGL \
           --include-module=PySide6.QtOpenGLWidgets \
           --include-data-dir="lcmspector/resources"="resources" \
+          --include-data-dir="lcmspector/models"="lcmspector/models" \
           --include-data-files="lcmspector/config.json"="config.json" \
           --include-data-files="lcmspector/ui/logo.png"="ui/logo.png" \
           --include-data-files="lcmspector/ui/README.html"="ui/README.html" \
@@ -255,6 +258,7 @@ jobs:
           --include-module=PySide6.QtOpenGL \
           --include-module=PySide6.QtOpenGLWidgets \
           --include-data-dir="lcmspector/resources"="resources" \
+          --include-data-dir="lcmspector/models"="lcmspector/models" \
           --include-data-files="lcmspector/config.json"="config.json" \
           --include-data-files="lcmspector/ui/logo.png"="ui/logo.png" \
           --include-data-files="lcmspector/ui/README.html"="ui/README.html" \
