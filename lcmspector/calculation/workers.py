@@ -185,7 +185,7 @@ class ProcessingWorker(QThread):
                             self.model.compounds,
                             self.mass_accuracy,
                         )
-                        futures[future] = ms_file.filename
+                        futures[future] = ms_file
                 for future in as_completed(futures):
                     # Check for cancellation
                     if self._cancelled:
@@ -195,6 +195,14 @@ class ProcessingWorker(QThread):
 
                     try:
                         result = future.result()
+                        try:
+                            from calculation.peak_grading import grade_compounds
+                            grade_compounds(futures[future].path, result)
+                        except Exception as ge:
+                            logger.error(
+                                f"Peak grading failed for {futures[future].filename} "
+                                f"(processing unaffected): {ge}"
+                            )
                         results.append(result)
                     except Exception as e:
                         logger.error(
